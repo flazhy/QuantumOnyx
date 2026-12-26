@@ -12,8 +12,8 @@ local Config = {
     Folder = "Quantum Onyx Hub",
     KeyFile = "Quantum Onyx Hub/Key.json",
     KeyLinks = {
-        Lootlabs = "https://ads.luarmor.net/get_key?for=Quantum_Onyx_Keysytem-kHpMaTAIVYzX",
-        Linkvertise = "https://ads.luarmor.net/get_key?for=Quantum_Onyx_Key_Sytem-BlvCDdtfIvfJ",
+        Lootlabs = "https://flowauth.net/reward/e4072a6b4b6a6852588eda32f85b4c24",
+        Linkvertise = "https://flowauth.net/reward/e4072a6b4b6a6852588eda32f85b4c24",
     },
     Luarmor = {
         KeyLength = 32,
@@ -134,7 +134,7 @@ local function FormatExpire(Expire: number): string
     return Days > 0 and `{Days}d {Hours}h` or Hours > 0 and `{Hours}h {Minutes}m` or `{Minutes}m`
 end
 
-local Launcher = { Closed = false, Queue = {} :: { () -> () } }
+local Launcher = { Closed = false, Failed = false, Queue = {} :: { () -> () } }
 
 function Launcher:Listen()
     repeat
@@ -190,6 +190,7 @@ function Auth:LoadFlowAuth(Key: string): (boolean, string?, string?)
     table.insert(Launcher.Queue, function()
         Env.QuantumBoot = os.clock()
         Accepted, Reply = pcall(Chunk, Key)
+        Launcher.Failed = not Accepted
         Env.QuantumBoot = nil
         Finished = true
         if Closed and not Accepted then
@@ -319,32 +320,83 @@ end
 
 local Pill = {}
 
-function Pill:Show(Text: string)
-    if not self.Gui then
-        self.Gui = New("ScreenGui", { Name = "QuantumPill", DisplayOrder = 998, ResetOnSpawn = false, Parent = getgenv().HIDEUI or gethui and gethui() or Services.CoreGui })
-        local Box = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0),
-            BackgroundColor3 = Theme.Base,
-            BackgroundTransparency = 0.1,
-            Position = UDim2.new(0.5, 0, 0, 10),
-            Size = UDim2.fromOffset(230, 32),
-            Parent = self.Gui,
-        }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }), New("UIStroke", { Color = Theme.Accent, Transparency = 0.4 }) })
-        self.Title = Label("", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), 15, Theme.Text, Faces.Body, Box)
-        self.Title.TextXAlignment = Enum.TextXAlignment.Center
+function Pill:Build()
+    self.Began = getgenv().QuantumBoot or os.clock()
+    self.Gui = New("ScreenGui", { Name = "QuantumPill", DisplayOrder = 998, ResetOnSpawn = false })
+    self.Lit = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.35, 0.35), NumberSequenceKeypoint.new(1, 0.8) })
+    self.Flow = New("UIGradient", { Transparency = self.Lit })
+    self.Stroke = New("UIStroke", { Color = Theme.Accent, Thickness = 1.5 }, { self.Flow })
+    self.Haze = New("UIGradient", { Transparency = NumberSequence.new(0.72, 1) })
+    self.Halo = New("UIStroke", { Color = Theme.Accent, Thickness = 4 }, { self.Haze })
+    self.Box = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.06,
+        Position = UDim2.new(0.5, 0, 0, -120),
+        Size = UDim2.fromOffset(290, 52),
+        Parent = self.Gui,
+    }, { New("UICorner", { CornerRadius = UDim.new(0, 10) }), New("UIGradient", { Color = ColorSequence.new(Theme.Base, Theme.Deep) }), self.Stroke })
+    New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = self.Box }, { New("UICorner", { CornerRadius = UDim.new(0, 10) }), self.Halo })
+    New("ImageLabel", { BackgroundTransparency = 1, Image = Logos.Quantum, Position = UDim2.fromOffset(12, 9), ScaleType = Enum.ScaleType.Fit, Size = UDim2.fromOffset(40, 30), Parent = self.Box })
+    self.Title = Label("", UDim2.fromOffset(62, 7), UDim2.new(1, -108, 0, 18), 16, Theme.Text, Faces.Body, self.Box)
+    self.Detail = Label("", UDim2.fromOffset(62, 25), UDim2.new(1, -74, 0, 15), 13, Theme.Muted, Faces.Body, self.Box)
+    self.Clock = Label("0s", UDim2.new(1, -52, 0, 7), UDim2.fromOffset(40, 18), 13, Theme.Soft, Faces.Body, self.Box)
+    self.Clock.TextXAlignment = Enum.TextXAlignment.Right
+    local Line = New("Frame", { BackgroundColor3 = Theme.Line, BackgroundTransparency = 0.5, ClipsDescendants = true, Position = UDim2.new(0, 12, 1, -6), Size = UDim2.new(1, -24, 0, 2), Parent = self.Box })
+    self.Fill = New("Frame", { BackgroundColor3 = Theme.Accent, Parent = Line })
+    self.Sweep = Services.TweenService:Create(self.Fill, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1), { Position = UDim2.fromScale(1, 0) })
+    self.Gui.Parent = getgenv().HIDEUI or gethui and gethui() or Services.CoreGui
+    Tween(self.Box, 0.4, { Position = UDim2.new(0.5, 0, 0, 10) })
+    for _, v in { self.Flow, self.Haze } do
+        Services.TweenService:Create(v, TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }):Play()
     end
-    self.Title.Text = Text
+    task.spawn(function(Gui: ScreenGui)
+        while self.Gui == Gui do
+            self.Clock.Text = `{math.floor(os.clock() - self.Began)}s`
+            task.wait(0.5)
+        end
+    end, self.Gui)
+end
+
+function Pill:Show(Title: string, Detail: string, Color: Color3, Amount: number?)
+    if not self.Gui then self:Build() end
+    self.Title.Text = Title
+    self.Detail.Text = Detail
+    self.Clock.Visible = Amount == nil
+    Tween(self.Stroke, 0.25, { Color = Color })
+    Tween(self.Halo, 0.25, { Color = Color })
+    self.Flow.Transparency = Amount == 1 and NumberSequence.new(0) or self.Lit
+    Tween(self.Fill, 0.25, { BackgroundColor3 = Color })
+    if Amount then
+        self.Sweep:Cancel()
+        self.Fill.Position = UDim2.new()
+        Tween(self.Fill, 0.3, { Size = UDim2.fromScale(Amount, 1) })
+    elseif self.Sweep.PlaybackState ~= Enum.PlaybackState.Playing then
+        self.Fill.Position = UDim2.fromScale(-0.35, 0)
+        self.Fill.Size = UDim2.fromScale(0.35, 1)
+        self.Sweep:Play()
+    end
 end
 
 function Pill:Hide()
-    if self.Gui then self.Gui = self.Gui:Destroy() end
+    if not self.Gui then return end
+    self.Sweep:Cancel()
+    Tween(self.Box, 0.3, { Position = UDim2.new(0.5, 0, 0, -120) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+    task.delay(0.35, self.Gui.Destroy, self.Gui)
+    self.Gui = nil
 end
 
-function Pill:Track()
+function Pill:Track(Delay: number)
     task.spawn(function()
+        task.wait(Delay)
+        local Tracked = Launcher:Booting()
         while Launcher:Booting() do
-            self:Show(`Loading Quantum Onyx... {math.floor(os.clock() - getgenv().QuantumBoot)}s`)
-            task.wait(1)
+            self:Show("Loading Quantum Onyx", "This can take up to a minute", Theme.Accent)
+            task.wait(0.5)
+        end
+        if Tracked and not getgenv().QuantumBoot and not Launcher.Failed then
+            self:Show("Quantum Onyx is ready", "Everything is loaded", Theme.Pass, 1)
+            task.wait(1.5)
         end
         self:Hide()
     end)
@@ -719,7 +771,7 @@ function Interface:Submit()
             Notify("Key verified", Provider == "Luarmor" and `Expires: {FormatExpire(Expire)}` or "Premium unlocked")
             task.wait(0.6)
             self:Close()
-            Pill:Track()
+            Pill:Track(0)
         end,
         OnRejected = function(Text)
             self.Busy = false
@@ -738,15 +790,16 @@ if SavedKey == "" then
     Interface.new()
 else
     task.spawn(Auth.Resolve, Auth, SavedKey, {
-        OnStage = function(Text)
-            Pill:Show(Text)
+        OnStage = function()
+            Pill:Show("Checking your key", "Usually takes about 10 seconds", Theme.Accent)
         end,
         OnWait = function(Left)
-            Pill:Show(`Too many attempts. Retrying in {Left}s`)
+            Pill:Show("Too many attempts", `Trying again by itself in {Left}s`, Theme.Warn, Left / Config.FlowAuth.Cooldown)
         end,
         OnUnlocked = function(_, _, Elapsed)
             Launcher.Closed = true
-            Pill:Track()
+            Pill:Show("Key verified", "Starting Quantum Onyx", Theme.Pass, 1)
+            Pill:Track(1)
             Notify("Welcome back", `Signed in after {Elapsed}.`)
         end,
         OnRejected = function()
