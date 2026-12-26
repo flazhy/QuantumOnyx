@@ -225,6 +225,7 @@ function Auth:ShareLuarmorKey(Key: string, Data: any)
 end
 
 function Auth:Detect(Key: string): string?
+    if Key:lower():find("quantumonyx", 1, true) then return "FlowAuth" end
     if Key:find("%W") then return nil end
     return #Key == Config.Luarmor.KeyLength and "Luarmor" or #Key == Config.FlowAuth.KeyLength and "FlowAuth" or nil
 end
@@ -606,7 +607,7 @@ function Interface:Reveal(Shown: boolean)
     self.Shown = Shown
     self.Eye.Image = Logos[Shown and "Shown" or "Hidden"]
     self.Input.TextTransparency = (Shown or self.Input.Text == "") and 0 or 1
-    self.Mask.Text = Shown and "" or string.rep("•", #self.Input.Text)
+    self.Mask.Text = Shown and "" or string.rep("•", math.min(#self.Input.Text, 30))
 end
 
 function Interface:Select(Title: TextLabel, Order: number)
