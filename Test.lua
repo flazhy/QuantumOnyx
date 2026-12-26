@@ -1,5 +1,6 @@
 type Hooks = {
     OnStage: (Text: string) -> (),
+    OnWait: (Left: number) -> (),
     OnUnlocked: (Provider: string, Expire: number, Elapsed: string) -> (),
     OnRejected: (Text: string) -> (),
 }
@@ -9,6 +10,7 @@ local Directory = "https://raw.githubusercontent.com/flazhy/QuantumOnyx/refs/hea
 local Config = {
     Discord = "https://discord.gg/quantumonyx",
     Folder = "Quantum Onyx Hub",
+    Assets = "QuantumOnyxAssets",
     KeyFile = "Quantum Onyx Hub/Key.json",
     KeyLinks = {
         Lootlabs = "https://ads.luarmor.net/get_key?for=Quantum_Onyx_Keysytem-kHpMaTAIVYzX",
@@ -108,12 +110,24 @@ function KeyStore:Read(): string
     return Loaded and type(Data) == "table" and Data.key and (tostring(Data.key):gsub("%s+", "")) or ""
 end
 
-local function LoadLogo(Name: string): string
-    local Path = `{Config.Folder}/{Name}.png`
-    if not isfolder(Config.Folder) then makefolder(Config.Folder) end
-    if not isfile(Path) then writefile(Path, buffer.tostring(Services.EncodingService:Base64Decode(buffer.fromstring(Logos[Name])))) end
-    return getcustomasset(Path)
+local function LogoPath(Name: string): string
+    return `{Config.Assets}/{Name:gsub(" ", "")}.png`
 end
+
+local function SaveLogos()
+    if not isfolder(Config.Assets) then makefolder(Config.Assets) end
+    for i, v in Logos do
+        local Path, Data = LogoPath(i), buffer.tostring(Services.EncodingService:Base64Decode(buffer.fromstring(v)))
+        if not isfile(Path) or readfile(Path) ~= Data then writefile(Path, Data) end
+    end
+end
+
+local LogoIds = setmetatable({}, {
+    __index = function(self, Name: string)
+        rawset(self, Name, getcustomasset(LogoPath(Name)))
+        return rawget(self, Name)
+    end,
+})
 
 local function GetHwid(): string
     local Loaded, Hwid = pcall(function()
@@ -148,6 +162,11 @@ function Launcher:Listen()
         local Job = table.remove(self.Queue, 1)
         if Job then task.spawn(Job) end
     until self.Closed and #self.Queue == 0
+end
+
+function Launcher:Booting(): boolean
+    local Began = getgenv().QuantumBoot
+    return Began ~= nil and os.clock() - Began < 180
 end
 
 function Launcher:Load(Url: string)
@@ -185,14 +204,26 @@ function Auth:LoadFlowAuth(Key: string): (boolean, string?, string?)
     local Chunk = Fetched and Page.StatusCode == 200 and loadstring(Page.Body)
     if not Chunk then return false, Fetched and Page.StatusCode == 429 and "rate_limited" or "unreachable" end
 
-    local Finished, Accepted, Reply = false, true, nil
+    local Env = getgenv()
+    local Active, Api = Env.QuantumOnyxActive, Env.QO_API
+    local Finished, Closed, Accepted, Reply = false, false, true, nil
     table.insert(Launcher.Queue, function()
+        Env.QuantumBoot = os.clock()
         Accepted, Reply = pcall(Chunk, Key)
+        Env.QuantumBoot = nil
         Finished = true
+        if Closed and not Accepted then
+            warn("[Quantum Onyx] " .. tostring(Reply))
+            Notify("Script stopped", "It stopped while loading. Run it again.")
+        end
     end)
 
     local Began = os.clock()
-    repeat task.wait(0.1) until Finished or os.clock() - Began >= Config.FlowAuth.Timeout
+    repeat
+        task.wait(0.1)
+        local Started = Env.QuantumOnyxActive and (not Active or Env.QO_API ~= Api)
+    until Finished or Started or os.clock() - Began >= Config.FlowAuth.Timeout
+    Closed = Accepted
     if Accepted then return true end
     warn("[Quantum Onyx] " .. tostring(Reply))
     return false, tostring(Reply):match("%[FlowAuthError:([%w_]+)%]") or "load_failed", (tostring(Reply):gsub("^.*%[FlowAuthError:[%w_]+%]%s*", ""))
@@ -230,22 +261,34 @@ function Auth:ResolveLuarmor(Key: string, Hooks: Hooks, Began: number)
     Launcher:Load(Config.Luarmor.Loader)
 end
 
+function Auth:WaitTurn(Hooks: Hooks): boolean
+    local Env = getgenv()
+    while (Env.QuantumCooldown or 0) > os.time() do
+        if Launcher.Closed then return false end
+        Hooks.OnWait(Env.QuantumCooldown - os.time())
+        task.wait(1)
+    end
+    return not Launcher.Closed
+end
+
 function Auth:ResolveFlowAuth(Key: string, Hooks: Hooks, Began: number)
     local Env = getgenv()
-    local Left = (Env.QuantumCooldown or 0) - os.time()
-    if Left > 0 then return Hooks.OnRejected(`Too many attempts. Try again in {Left}s.`) end
     if Env.QuantumRejected == Key then return Hooks.OnRejected(LuarmorMessages.KEY_INVALID) end
 
-    local Accepted, Code, Detail = self:LoadFlowAuth(Key)
+    local Accepted, Code, Detail
+    for i = 1, 3 do
+        if not self:WaitTurn(Hooks) then return end
+        Hooks.OnStage("Checking your key...")
+        Accepted, Code, Detail = self:LoadFlowAuth(Key)
+        if Code ~= "rate_limited" then break end
+        Env.QuantumCooldown = os.time() + Config.FlowAuth.Cooldown
+    end
+
     if Accepted then
         KeyStore:Write({ key = Key })
         return Hooks.OnUnlocked("FlowAuth", 0, string.format("%.2fs", os.clock() - Began))
     end
-
-    if Code == "rate_limited" then
-        Env.QuantumCooldown = os.time() + Config.FlowAuth.Cooldown
-        return Hooks.OnRejected(`Too many attempts. Try again in {Config.FlowAuth.Cooldown}s.`)
-    end
+    if Code == "rate_limited" then return Hooks.OnRejected("Too many attempts. Try again in a few minutes.") end
     if Code == "unreachable" then return Hooks.OnRejected(LuarmorMessages.sdk_unreachable) end
     if Code == "load_failed" then return Hooks.OnRejected("The script stopped while loading. Try again.") end
 
@@ -258,7 +301,7 @@ function Auth:Resolve(Key: string, Hooks: Hooks)
     local Provider = self:Detect(Key)
     if not Provider then return Hooks.OnRejected("That doesn't look like a full key. Copy it again.") end
 
-    Hooks.OnStage("Checking your key...")
+    if Provider == "Luarmor" then Hooks.OnStage("Checking your key...") end
     self["Resolve" .. Provider](self, Key, Hooks, os.clock())
 end
 
@@ -294,10 +337,44 @@ local function Label(Text: string, Position: UDim2, Size: UDim2, TextSize: numbe
     })
 end
 
+local Pill = {}
+
+function Pill:Show(Text: string)
+    if not self.Gui then
+        self.Gui = New("ScreenGui", { Name = "QuantumPill", DisplayOrder = 998, ResetOnSpawn = false, Parent = getgenv().HIDEUI or gethui and gethui() or Services.CoreGui })
+        local Box = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            BackgroundColor3 = Theme.Base,
+            BackgroundTransparency = 0.1,
+            Position = UDim2.new(0.5, 0, 0, 10),
+            Size = UDim2.fromOffset(230, 32),
+            Parent = self.Gui,
+        }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }), New("UIStroke", { Color = Theme.Accent, Transparency = 0.4 }) })
+        self.Title = Label("", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), 15, Theme.Text, Faces.Body, Box)
+        self.Title.TextXAlignment = Enum.TextXAlignment.Center
+    end
+    self.Title.Text = Text
+end
+
+function Pill:Hide()
+    if self.Gui then self.Gui = self.Gui:Destroy() end
+end
+
+function Pill:Track()
+    task.spawn(function()
+        while Launcher:Booting() do
+            self:Show(`Loading Quantum Onyx... {math.floor(os.clock() - getgenv().QuantumBoot)}s`)
+            task.wait(1)
+        end
+        self:Hide()
+    end)
+end
+
 local Interface = {}
 Interface.__index = Interface
 
 function Interface.new()
+    SaveLogos()
     local self = setmetatable({ Busy = false, Firsts = {}, Pages = {}, Rest = NumberSequence.new(0.7, 0) }, Interface)
 
     self.Gui = New("ScreenGui", {
@@ -327,7 +404,7 @@ function Interface.new()
     self.Logo = New("ImageLabel", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         BackgroundTransparency = 1,
-        Image = LoadLogo("Quantum"),
+        Image = LogoIds.Quantum,
         ScaleType = Enum.ScaleType.Fit,
         Parent = self.Stage,
     })
@@ -409,7 +486,7 @@ function Interface:BuildSlab()
     self.Spark = New("ImageLabel", {
         AnchorPoint = Vector2.new(0.5, 0),
         BackgroundTransparency = 1,
-        Image = LoadLogo("Spark"),
+        Image = LogoIds.Spark,
         ImageColor3 = Theme.Text,
         Size = UDim2.new(0, 10, 0.22, 0),
         Visible = false,
@@ -496,7 +573,7 @@ end
 
 function Interface:Reveal(Shown: boolean)
     self.Shown = Shown
-    self.Eye.Image = LoadLogo(Shown and "Shown" or "Hidden")
+    self.Eye.Image = LogoIds[Shown and "Shown" or "Hidden"]
     self.Input.TextTransparency = (Shown or self.Input.Text == "") and 0 or 1
     self.Mask.Text = Shown and "" or string.rep("•", #self.Input.Text)
 end
@@ -521,7 +598,7 @@ function Interface:Entry(Page: Frame, Order: number, Text: string, Callback: () 
     New("ImageLabel", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         BackgroundTransparency = 1,
-        Image = LoadLogo(Text),
+        Image = LogoIds[Text],
         Position = UDim2.fromOffset(24, 18),
         ScaleType = Enum.ScaleType.Fit,
         Size = UDim2.fromOffset(22, 22),
@@ -640,7 +717,13 @@ function Interface:Submit()
     self.Unlock.Text = "Checking key..."
 
     Auth:Resolve(Key, {
+        OnWait = function(Left)
+            self:Finish(Theme.Warn)
+            self.Unlock.Text = "Waiting..."
+            self:Say(`Too many attempts. Retrying by itself in {Left}s.`, Theme.Warn)
+        end,
         OnStage = function(Text)
+            self.Unlock.Text = "Checking key..."
             self.Flow.Transparency = NumberSequence.new(1, 0)
             self:Glow(Theme.Accent, 0)
             self.Motion:Play()
@@ -657,28 +740,38 @@ function Interface:Submit()
             Notify("Key verified", Provider == "Luarmor" and `Expires: {FormatExpire(Expire)}` or "Premium unlocked")
             task.wait(0.6)
             self:Close()
+            Pill:Track()
         end,
         OnRejected = function(Text)
             self.Busy = false
             self.Unlock.Text = "Unlock premium"
             self:Finish(Theme.Fail)
             self:Say(Text, Theme.Fail)
-            Notify("Key rejected", Text)
+            Notify("Could not unlock", Text)
         end,
     })
 end
+
+if Launcher:Booting() then return Notify("Already loading", "The script is still starting. No need to run it again.") end
 
 local SavedKey = KeyStore:Read()
 if SavedKey == "" then
     Interface.new()
 else
     task.spawn(Auth.Resolve, Auth, SavedKey, {
-        OnStage = function() end,
+        OnStage = function(Text)
+            Pill:Show(Text)
+        end,
+        OnWait = function(Left)
+            Pill:Show(`Too many attempts. Retrying in {Left}s`)
+        end,
         OnUnlocked = function(_, _, Elapsed)
             Launcher.Closed = true
+            Pill:Track()
             Notify("Welcome back", `Signed in after {Elapsed}.`)
         end,
         OnRejected = function()
+            Pill:Hide()
             Interface.new()
         end,
     })
