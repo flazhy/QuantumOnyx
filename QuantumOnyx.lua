@@ -24,8 +24,10 @@ local Config = {
     FlowAuth = {
         KeyLength = 28,
         Cooldown = 120,
-        Loader = "https://flowauth.net/v1/loaders/QuantumOnyxNEXT.lua",
         Timeout = 25,
+        Loaders = {
+            [994732206] = "https://flowauth.net/v1/loaders/364954c9514557e90c48740f45a072a5.lua",
+        },
     },
     FreeScripts = {
         [994732206] = Directory .. "/BloxFruits.lua",
@@ -134,7 +136,7 @@ local function FormatExpire(Expire: number): string
     return Days > 0 and `{Days}d {Hours}h` or Hours > 0 and `{Hours}h {Minutes}m` or `{Minutes}m`
 end
 
-local Launcher = { Closed = false, Failed = false, Queue = {} :: { () -> () } }
+local Launcher = { Closed = false, Failed = false, Api = nil :: any, Queue = {} :: { () -> () } }
 
 function Launcher:Listen()
     repeat
@@ -147,6 +149,10 @@ end
 function Launcher:Booting(): boolean
     local Began = getgenv().QuantumBoot
     return Began ~= nil and os.clock() - Began < 180
+end
+
+function Launcher:Ready(): boolean
+    return getgenv().QO_API ~= nil and getgenv().QO_API ~= self.Api
 end
 
 function Launcher:Load(Url: string)
@@ -180,12 +186,13 @@ function Auth:CheckLuarmor(Key: string): (boolean, any)
 end
 
 function Auth:LoadFlowAuth(Key: string): (boolean, string?, string?)
-    local Fetched, Page = pcall(request, { Url = Config.FlowAuth.Loader, Method = "GET" })
+    local Fetched, Page = pcall(request, { Url = Config.FlowAuth.Loaders[game.GameId], Method = "GET" })
     local Chunk = Fetched and Page.StatusCode == 200 and loadstring(Page.Body)
     if not Chunk then return false, Fetched and Page.StatusCode == 429 and "rate_limited" or "unreachable" end
 
     local Env = getgenv()
     local Active, Api = Env.QuantumOnyxActive, Env.QO_API
+    Launcher.Api = Api
     local Finished, Closed, Accepted, Reply = false, false, true, nil
     table.insert(Launcher.Queue, function()
         Env.QuantumBoot = os.clock()
@@ -255,6 +262,7 @@ end
 
 function Auth:ResolveFlowAuth(Key: string, Hooks: Hooks, Began: number)
     local Env = getgenv()
+    if not Config.FlowAuth.Loaders[game.GameId] then return Hooks.OnRejected("This game has no premium version yet.") end
     if Env.QuantumRejected == Key then return Hooks.OnRejected(LuarmorMessages.KEY_INVALID) end
 
     local Accepted, Code, Detail
@@ -391,12 +399,12 @@ function Pill:Track(Delay: number)
     task.spawn(function()
         task.wait(Delay)
         local Tracked = Launcher:Booting()
-        while Launcher:Booting() do
+        while Launcher:Booting() and not Launcher:Ready() do
             self:Show("Loading Quantum Onyx", "This can take up to a minute", Theme.Accent)
             task.wait(0.5)
         end
-        if Tracked and not getgenv().QuantumBoot and not Launcher.Failed then
-            self:Show("Quantum Onyx is ready", "Everything is loaded", Theme.Pass, 1)
+        if Tracked and Launcher:Ready() and not Launcher.Failed then
+            self:Show("Quantum Onyx is ready", "You can use it now", Theme.Pass, 1)
             task.wait(1.5)
         end
         self:Hide()
