@@ -111,6 +111,11 @@ function KeyStore:Read(): string
     return Loaded and type(Data) == "table" and Data.key and (tostring(Data.key):gsub("%s+", "")) or ""
 end
 
+local function PresetKey(): string
+    local Key = getgenv().Key
+    return type(Key) == "string" and (Key:gsub("%s+", "")) or ""
+end
+
 local function GetHwid(): string
     local Loaded, Hwid = pcall(function()
         return (gethwid or get_hwid)()
@@ -794,7 +799,8 @@ end
 
 if Launcher:Booting() then return Notify("Already loading", "The script is still starting. No need to run it again.") end
 
-local SavedKey = KeyStore:Read()
+local Preset = PresetKey()
+local SavedKey = Preset ~= "" and Preset or KeyStore:Read()
 if SavedKey == "" then
     Interface.new()
 else
@@ -811,7 +817,8 @@ else
             Pill:Track(1)
             Notify("Welcome back", `Signed in after {Elapsed}.`)
         end,
-        OnRejected = function()
+        OnRejected = function(Text)
+            if Preset ~= "" then Notify("Could not unlock", Text) end
             Pill:Hide()
             Interface.new()
         end,
